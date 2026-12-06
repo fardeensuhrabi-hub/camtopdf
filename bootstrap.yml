@@ -1,0 +1,85 @@
+name: Fix layout and build IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/bootstrap.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  fix-and-build:
+    name: Fix layout and build unsigned IPA
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Restore folder structure from flat upload
+        run: |
+          set -e
+          mkdir -p CamtoPDF/Assets.xcassets/AppIcon.appiconset
+          mkdir -p CamtoPDF/Assets.xcassets/AccentColor.colorset
+          mkdir -p CamtoPDF.xcodeproj/xcshareddata/xcschemes
+          mkdir -p .github/workflows
+          move() { if [ -f "$1" ]; then mv "$1" "$2"; fi; }
+          move AppIcon-1024.png CamtoPDF/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+          move AppIcon-1024.png.b64 CamtoPDF/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png.b64
+          move Contents.json CamtoPDF/Assets.xcassets/AppIcon.appiconset/Contents.json
+          move "Contents (1).json" CamtoPDF/Assets.xcassets/AccentColor.colorset/Contents.json
+          move "Contents (2).json" CamtoPDF/Assets.xcassets/Contents.json
+          for f in CamtoPDFApp.swift ContentView.swift CameraManager.swift PagesView.swift PDFReadyView.swift PDFBuilder.swift ShareSheet.swift Theme.swift Info.plist; do
+            move "$f" "CamtoPDF/$f"
+          done
+          move project.pbxproj CamtoPDF.xcodeproj/project.pbxproj
+          move CamtoPDF.xcscheme CamtoPDF.xcodeproj/xcshareddata/xcschemes/CamtoPDF.xcscheme
+          move build-unsigned-ipa.yml .github/workflows/build-unsigned-ipa.yml
+          move testflight.yml .github/workflows/testflight.yml
+          move download .gitignore
+          find . -path ./.git -prune -o -type f -print | sort
+
+      - name: Commit fixed layout
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Layout already fixed, nothing to commit."
+          else
+            git commit -m "Restore project folder structure"
+            git push
+          fi
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Archive app without code signing
+        run: |
+          xcodebuild archive \
+            -project CamtoPDF.xcodeproj \
+            -scheme CamtoPDF \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/CamtoPDF.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package unsigned IPA
+        run: |
+          rm -rf Payload CamtoPDF-unsigned.ipa
+          mkdir Payload
+          cp -R build/CamtoPDF.xcarchive/Products/Applications/CamtoPDF.app Payload/
+          zip -r CamtoPDF-unsigned.ipa Payload
+          ls -lh CamtoPDF-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CamtoPDF-unsigned-ipa
+          path: CamtoPDF-unsigned.ipa
+          if-no-files-found: error
