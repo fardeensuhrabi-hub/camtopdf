@@ -47,6 +47,9 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
+          # The Actions token may not create workflow files; leave those two
+          # uncommitted (they stay in the working tree, layout commit proceeds).
+          git reset -q -- .github/workflows/build-unsigned-ipa.yml .github/workflows/testflight.yml build-unsigned-ipa.yml testflight.yml || true
           if git diff --cached --quiet; then
             echo "Layout already fixed, nothing to commit."
           else
