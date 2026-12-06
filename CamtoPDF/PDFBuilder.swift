@@ -1,4 +1,3 @@
-import ImageIO
 import UIKit
 
 enum PDFBuilderError: Error {
@@ -23,8 +22,12 @@ struct BuiltPDF: Identifiable {
 
 enum PDFBuilder {
     /// Combines pages into one compressed PDF. Each page image is
-    /// downscaled to at most 1600 px on its long edge and JPEG-compressed,
-    /// and the JPEG data is embedded directly so the file stays small.
+    /// downscaled to at most 1600 px on its long edge and JPEG-compressed
+    /// before being drawn, so the file stays small.
+    ///
+    /// Pages are drawn with UIGraphicsPDFRenderer in UIKit coordinates.
+    /// (The previous CGContext version applied a manual vertical flip,
+    /// which mirrored the pages horizontally in the finished PDF.)
     static func makePDF(from images: [UIImage]) throws -> BuiltPDF {
         guard !images.isEmpty else { throw PDFBuilderError.noPages }
 
@@ -32,35 +35,32 @@ enum PDFBuilder {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
         try? FileManager.default.removeItem(at: url)
 
-        var mediaBox = CGRect(x: 0, y: 0, width: 612, height: 792)
-        guard let context = CGContext(url as CFURL, mediaBox: &mediaBox, nil) else {
+        // Prepare compressed, upright page images first.
+        let pages: [(image: UIImage, size: CGSize)] = images.map { image in
+            let resized = resized(image, maxDimension: 1600)
+            let compressed = resized.jpegData(compressionQuality: 0.6)
+                .flatMap { UIImage(data: $0) } ?? resized
+            // Page sized to the image aspect, fitted inside US Letter bounds.
+            let pixelSize = CGSize(width: compressed.size.width * compressed.scale,
+                                   height: compressed.size.height * compressed.scale)
+            let scale = min(612 / pixelSize.width, 792 / pixelSize.height)
+            let pageSize = CGSize(width: pixelSize.width * scale,
+                                  height: pixelSize.height * scale)
+            return (compressed, pageSize)
+        }
+
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: pages[0].size))
+        do {
+            try renderer.writePDF(to: url) { context in
+                for page in pages {
+                    context.beginPage(withBounds: CGRect(origin: .zero, size: page.size),
+                                      pageInfo: [:])
+                    page.image.draw(in: CGRect(origin: .zero, size: page.size))
+                }
+            }
+        } catch {
             throw PDFBuilderError.couldNotCreateFile
         }
-
-        for image in images {
-            let pageImage = resized(image, maxDimension: 1600)
-            guard let jpegData = pageImage.jpegData(compressionQuality: 0.6),
-                  let source = CGImageSourceCreateWithData(jpegData as CFData, nil),
-                  let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-                continue
-            }
-
-            // Page sized to the image aspect, fitted inside US Letter bounds.
-            let imageSize = CGSize(width: cgImage.width, height: cgImage.height)
-            let scale = min(612 / imageSize.width, 792 / imageSize.height)
-            let pageSize = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
-            var pageBox = CGRect(origin: .zero, size: pageSize)
-
-            context.beginPage(mediaBox: &pageBox)
-            context.saveGState()
-            // Flip so the image is not upside down in PDF coordinates.
-            context.translateBy(x: 0, y: pageSize.height)
-            context.scaleBy(x: 1, y: -1)
-            context.draw(cgImage, in: CGRect(origin: .zero, size: pageSize))
-            context.restoreGState()
-            context.endPage()
-        }
-        context.closePDF()
 
         let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
         let byteCount = (attributes?[.size] as? NSNumber)?.intValue ?? 0
