@@ -1,0 +1,25 @@
+# macOS
+.DS_Store
+
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Signing secrets — never commit these
+*.p12
+*.p8
+*.mobileprovision
+*.cer
+AuthKey_*.p8
+
+# Swift Package Manager
+.swiftpm/

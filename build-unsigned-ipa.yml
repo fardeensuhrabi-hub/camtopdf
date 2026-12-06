@@ -1,0 +1,55 @@
+name: Build unsigned IPA (AltStore)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unsigned-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build unsigned IPA
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Restore app icon (stored as base64 text)
+        run: python3 -m base64 -d CamtoPDF/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png.b64 > CamtoPDF/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Archive app without code signing
+        run: |
+          xcodebuild archive \
+            -project CamtoPDF.xcodeproj \
+            -scheme CamtoPDF \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/CamtoPDF.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package unsigned IPA
+        run: |
+          rm -rf Payload CamtoPDF-unsigned.ipa
+          mkdir Payload
+          cp -R build/CamtoPDF.xcarchive/Products/Applications/CamtoPDF.app Payload/
+          zip -r CamtoPDF-unsigned.ipa Payload
+          ls -lh CamtoPDF-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CamtoPDF-unsigned-ipa
+          path: CamtoPDF-unsigned.ipa
+          if-no-files-found: error
